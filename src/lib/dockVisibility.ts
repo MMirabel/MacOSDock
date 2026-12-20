@@ -45,6 +45,8 @@ export class DockVisibility {
   private _restingTranslationY = 0;
 
   private _hideSourceId: number | null = null;
+  private _showDelay: number;
+  private _showSourceId: number | null = null;
   private _animationSourceId: number | null = null;
   private _animationStartTime = 0;
   private _animationFromX = 0;
@@ -62,7 +64,9 @@ export class DockVisibility {
     showThreshold: number = 25,
     edge: number = 0,
     magnificationScale: number = 1.0,
+    showDelay: number = 0,
   ) {
+    this._showDelay = showDelay;
     this._signals = new SignalManager();
     this._container = container;
     this._intellihide = intellihide;
@@ -225,6 +229,7 @@ export class DockVisibility {
 
   stop(): void {
     this._cancelHide();
+    this._cancelPendingShow();
     this._signals.disconnectAll();
 
     if (this._edgeActivator) {
@@ -258,12 +263,45 @@ export class DockVisibility {
     }
 
     if (this._isPointerInEdgeZone()) {
-      this._show();
-      this._scheduleHide();
+      this._requestShow();
+      if (this._shown) this._scheduleHide();
       return;
     }
 
+    // The pointer left the edge zone before the show delay elapsed.
+    this._cancelPendingShow();
+
     if (this._shown) this._scheduleHide();
+  }
+
+  /** Show the dock, after the configured delay when it is currently hidden. */
+  private _requestShow(): void {
+    if (this._shown || this._showDelay <= 0) {
+      this._cancelPendingShow();
+      this._show();
+      return;
+    }
+
+    if (this._showSourceId !== null) return;
+
+    this._showSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._showDelay, () => {
+      this._showSourceId = null;
+      const [x, y] = global.get_pointer();
+      this._pointerX = x;
+      this._pointerY = y;
+      if (this._isPointerInEdgeZone()) {
+        this._show();
+        this._scheduleHide();
+      }
+      return GLib.SOURCE_REMOVE;
+    });
+  }
+
+  private _cancelPendingShow(): void {
+    if (this._showSourceId === null) return;
+
+    GLib.Source.remove(this._showSourceId);
+    this._showSourceId = null;
   }
 
   private _isPointerInPopupOrMenu(): boolean {
